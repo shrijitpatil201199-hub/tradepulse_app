@@ -1,0 +1,204 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+const String apiBaseUrl = 'http://10.0.2.2:8000'; // Change to your live server IP/domain
+
+void main() {
+  runApp(const TradePulseApp());
+}
+
+class TradePulseApp extends StatelessWidget {
+  const TradePulseApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'TradePulse India',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: const Color(0xFF0B101B),
+        cardColor: const Color(0xFF131B2E),
+      ),
+      home: const SignalsHomePage(),
+    );
+  }
+}
+
+class SignalItem {
+  final String symbol;
+  final String action;
+  final double entry;
+  final double stopLoss;
+  final double target;
+  final int score;
+  final String note;
+  final String mode;
+
+  const SignalItem({
+    required this.symbol,
+    required this.action,
+    required this.entry,
+    required this.stopLoss,
+    required this.target,
+    required this.score,
+    required this.note,
+    required this.mode,
+  });
+
+  factory SignalItem.fromJson(Map<String, dynamic> json) {
+    return SignalItem(
+      symbol: (json['symbol'] ?? 'UNKNOWN').toString(),
+      action: (json['action'] ?? 'HOLD').toString(),
+      entry: (json['entry'] as num? ?? 0).toDouble(),
+      stopLoss: (json['stop_loss'] as num? ?? 0).toDouble(),
+      target: (json['target'] as num? ?? 0).toDouble(),
+      score: (json['score'] as num? ?? 0).toInt(),
+      note: (json['note'] ?? '').toString(),
+      mode: (json['mode'] ?? 'PAPER').toString(),
+    );
+  }
+}
+
+class SignalsHomePage extends StatefulWidget {
+  const SignalsHomePage({super.key});
+
+  @override
+  State<SignalsHomePage> createState() => _SignalsHomePageState();
+}
+
+class _SignalsHomePageState extends State<SignalsHomePage> {
+  String selectedFilter = 'ALL';
+  bool loading = false;
+  String statusText = 'Paper / Demo Mode';
+
+  List<SignalItem> signals = const [
+    SignalItem(
+      symbol: 'NIFTY 50',
+      action: 'BUY',
+      entry: 24680,
+      stopLoss: 24590,
+      target: 24840,
+      score: 5,
+      note: 'EMA 20>50, MACD cross, RSI 58, Vol spike, OI buildup',
+      mode: 'PAPER',
+    ),
+    SignalItem(
+      symbol: 'BANKNIFTY',
+      action: 'SELL',
+      entry: 52340,
+      stopLoss: 52520,
+      target: 51980,
+      score: 4,
+      note: 'EMA bearish, MACD weak, RSI 41, OI short buildup',
+      mode: 'PAPER',
+    ),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    fetchSignals();
+  }
+
+  Future<void> fetchSignals() async {
+    setState(() => loading = true);
+    try {
+      final res = await http
+          .get(Uri.parse('$apiBaseUrl/signals?action=ALL'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
+        setState(() {
+          signals = data
+              .map((e) => SignalItem.fromJson(e as Map<String, dynamic>))
+              .toList();
+          statusText = 'Connected to FastAPI';
+        });
+      } else {
+        setState(() => statusText = 'API Error (${res.statusCode}) — Demo');
+      }
+    } catch (_) {
+      setState(() => statusText = 'Offline — Showing Demo Signals');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = selectedFilter == 'ALL'
+        ? signals
+        : signals.where((s) => s.action == selectedFilter).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('TradePulse India'),
+        actions: [
+          IconButton(
+            onPressed: fetchSignals,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(statusText, style: const TextStyle(color: Colors.amberAccent)),
+                if (loading)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: ['ALL', 'BUY', 'SELL', 'HOLD'].map((filter) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(filter),
+                    selected: selectedFilter == filter,
+                    onSelected: (_) => setState(() => selectedFilter = filter),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: filtered.length,
+              itemBuilder: (context, index) {
+                final item = filtered[index];
+                final color = item.action == 'BUY'
+                    ? Colors.green
+                    : item.action == 'SELL'
+                        ? Colors.redAccent
+                        : Colors.blueGrey;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  child: ListTile(
+                    title: Text('${item.symbol} • ${item.action} (${item.score}/5)'),
+                    subtitle: Text(
+                      'Entry: ${item.entry} | SL: ${item.stopLoss} | Tgt: ${item.target}\n${item.note}',
+                    ),
+                    trailing: Text(item.mode, style: TextStyle(color: color)),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
